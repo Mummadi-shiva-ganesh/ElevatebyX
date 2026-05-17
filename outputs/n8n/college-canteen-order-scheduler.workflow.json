@@ -1,0 +1,335 @@
+{
+  "name": "College Canteen Order Scheduler",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "canteen/menu",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71001",
+      "name": "GET Menu",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        -300
+      ],
+      "webhookId": "college-canteen-menu"
+    },
+    {
+      "parameters": {
+        "jsCode": "const menu = [\n  { id: 'veg-meal', name: 'Veg Meal', price: 70, category: 'lunch', available: true },\n  { id: 'chicken-roll', name: 'Chicken Roll', price: 90, category: 'snack', available: true },\n  { id: 'paneer-roll', name: 'Paneer Roll', price: 80, category: 'snack', available: true },\n  { id: 'samosa', name: 'Samosa', price: 15, category: 'snack', available: true },\n  { id: 'tea', name: 'Tea', price: 10, category: 'drink', available: true },\n  { id: 'coffee', name: 'Coffee', price: 20, category: 'drink', available: true }\n];\n\nconst slots = [];\nconst now = new Date();\nconst start = new Date(now);\nstart.setMinutes(Math.ceil(start.getMinutes() / 15) * 15, 0, 0);\nfor (let i = 1; i <= 24; i++) {\n  const slot = new Date(start.getTime() + i * 15 * 60 * 1000);\n  const hour = slot.getHours();\n  if (hour >= 8 && hour < 18) slots.push(slot.toISOString());\n}\n\nreturn [{ json: { success: true, canteen: 'College Canteen', currency: 'INR', menu, pickupSlots: slots } }];"
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71002",
+      "name": "Build Menu Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71003",
+      "name": "Respond Menu",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -240,
+        -300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "canteen/order",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71004",
+      "name": "POST Order",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        0
+      ],
+      "webhookId": "college-canteen-order"
+    },
+    {
+      "parameters": {
+        "jsCode": "const menu = {\n  'veg-meal': { name: 'Veg Meal', price: 70 },\n  'chicken-roll': { name: 'Chicken Roll', price: 90 },\n  'paneer-roll': { name: 'Paneer Roll', price: 80 },\n  'samosa': { name: 'Samosa', price: 15 },\n  'tea': { name: 'Tea', price: 10 },\n  'coffee': { name: 'Coffee', price: 20 }\n};\n\nconst data = $json.body ?? $json;\nconst errors = [];\nconst student = data.student ?? {};\nconst items = Array.isArray(data.items) ? data.items : [];\n\nif (!student.name) errors.push('student.name is required');\nif (!student.rollNo) errors.push('student.rollNo is required');\nif (!student.phone) errors.push('student.phone is required');\nif (!items.length) errors.push('items must contain at least one menu item');\n\nconst pickupAt = data.pickupAt ? new Date(data.pickupAt) : null;\nconst now = new Date();\nif (!pickupAt || Number.isNaN(pickupAt.getTime())) {\n  errors.push('pickupAt must be a valid ISO date-time');\n} else if (pickupAt.getTime() < now.getTime() + 15 * 60 * 1000) {\n  errors.push('pickupAt must be at least 15 minutes from now');\n} else if (pickupAt.getHours() < 8 || pickupAt.getHours() >= 18) {\n  errors.push('pickupAt must be between 08:00 and 18:00 canteen hours');\n}\n\nconst normalizedItems = [];\nfor (const line of items) {\n  const menuItem = menu[line.id];\n  const quantity = Number(line.quantity ?? 1);\n  if (!menuItem) {\n    errors.push(`Unknown item id: ${line.id}`);\n    continue;\n  }\n  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {\n    errors.push(`Invalid quantity for ${line.id}; use 1 to 10`);\n    continue;\n  }\n  normalizedItems.push({\n    id: line.id,\n    name: menuItem.name,\n    quantity,\n    unitPrice: menuItem.price,\n    lineTotal: quantity * menuItem.price\n  });\n}\n\nif (errors.length) {\n  return [{ json: { success: false, errors }, pairedItem: { item: 0 } }];\n}\n\nconst total = normalizedItems.reduce((sum, item) => sum + item.lineTotal, 0);\nconst staticData = $getWorkflowStaticData('global');\nstaticData.orders ??= [];\n\nconst order = {\n  orderId: `CNT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,\n  status: 'scheduled',\n  createdAt: now.toISOString(),\n  pickupAt: pickupAt.toISOString(),\n  student: {\n    name: student.name,\n    rollNo: student.rollNo,\n    phone: student.phone,\n    email: student.email ?? null\n  },\n  items: normalizedItems,\n  total,\n  paymentStatus: data.paymentStatus ?? 'pay_at_counter',\n  notes: data.notes ?? ''\n};\n\nstaticData.orders.push(order);\n\nreturn [{\n  json: {\n    success: true,\n    message: `Order ${order.orderId} scheduled for ${order.pickupAt}`,\n    order,\n    payment: {\n      amount: total,\n      currency: 'INR',\n      method: order.paymentStatus === 'paid_online' ? 'online_received' : 'pay_at_counter',\n      instruction: order.paymentStatus === 'paid_online' ? 'Payment marked as received.' : 'Pay at the canteen counter while collecting the order.'\n    }\n  }\n}];"
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71005",
+      "name": "Validate and Save Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.success ? 200 : 400 }}"
+        }
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71006",
+      "name": "Respond Order",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "path": "canteen/orders",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71007",
+      "name": "GET Orders",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        300
+      ],
+      "webhookId": "college-canteen-orders"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst orders = staticData.orders ?? [];\nconst query = $json.query ?? {};\nconst status = query.status;\nconst rollNo = query.rollNo;\nconst date = query.date;\n\nlet filtered = orders;\nif (status) filtered = filtered.filter(order => order.status === status);\nif (rollNo) filtered = filtered.filter(order => order.student?.rollNo === rollNo);\nif (date) filtered = filtered.filter(order => order.pickupAt?.slice(0, 10) === date);\n\nfiltered = filtered.sort((a, b) => new Date(a.pickupAt) - new Date(b.pickupAt));\nconst totalValue = filtered.reduce((sum, order) => sum + Number(order.total || 0), 0);\n\nreturn [{ json: { success: true, count: filtered.length, totalValue, orders: filtered } }];"
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71008",
+      "name": "Filter Orders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71009",
+      "name": "Respond Orders",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "canteen/cancel",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71010",
+      "name": "POST Cancel",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        600
+      ],
+      "webhookId": "college-canteen-cancel"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json.body ?? $json;\nconst staticData = $getWorkflowStaticData('global');\nconst orders = staticData.orders ?? [];\nconst order = orders.find(item => item.orderId === data.orderId);\n\nif (!data.orderId) {\n  return [{ json: { success: false, errors: ['orderId is required'] } }];\n}\nif (!order) {\n  return [{ json: { success: false, errors: [`Order ${data.orderId} not found`] } }];\n}\nif (order.status !== 'scheduled') {\n  return [{ json: { success: false, errors: [`Order ${data.orderId} is already ${order.status}`] } }];\n}\n\nconst minutesUntilPickup = (new Date(order.pickupAt).getTime() - Date.now()) / 60000;\nif (minutesUntilPickup < 10) {\n  return [{ json: { success: false, errors: ['Orders can only be cancelled at least 10 minutes before pickup'] } }];\n}\n\norder.status = 'cancelled';\norder.cancelledAt = new Date().toISOString();\norder.cancelReason = data.reason ?? '';\nreturn [{ json: { success: true, message: `Order ${order.orderId} cancelled`, order } }];"
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71011",
+      "name": "Cancel Order",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.success ? 200 : 400 }}"
+        }
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71012",
+      "name": "Respond Cancel",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        -240,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71013",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst orders = staticData.orders ?? [];\nconst now = Date.now();\nconst reminders = [];\nconst kitchenQueue = [];\n\nfor (const order of orders) {\n  if (order.status !== 'scheduled') continue;\n  const pickupTime = new Date(order.pickupAt).getTime();\n  const minutesUntilPickup = Math.round((pickupTime - now) / 60000);\n\n  if (minutesUntilPickup <= 30 && minutesUntilPickup >= 0 && !order.reminderSentAt) {\n    order.reminderSentAt = new Date().toISOString();\n    reminders.push({\n      type: 'student_reminder',\n      orderId: order.orderId,\n      phone: order.student.phone,\n      message: `Reminder: your canteen order ${order.orderId} is scheduled for pickup at ${order.pickupAt}. Amount: INR ${order.total}.`\n    });\n  }\n\n  if (minutesUntilPickup <= 20 && minutesUntilPickup >= -5 && !order.kitchenQueuedAt) {\n    order.kitchenQueuedAt = new Date().toISOString();\n    kitchenQueue.push({\n      type: 'kitchen_prepare',\n      orderId: order.orderId,\n      pickupAt: order.pickupAt,\n      student: `${order.student.name} (${order.student.rollNo})`,\n      items: order.items.map(item => `${item.quantity} x ${item.name}`).join(', '),\n      total: order.total,\n      notes: order.notes\n    });\n  }\n}\n\nreturn [{\n  json: {\n    success: true,\n    checkedAt: new Date().toISOString(),\n    reminders,\n    kitchenQueue,\n    nextStep: 'Connect this node to Email, SMS, WhatsApp, Slack, or Google Sheets nodes when you choose a notification channel.'\n  }\n}];"
+      },
+      "id": "7ad21f5a-e2ec-4f91-9308-3085d9e71014",
+      "name": "Build Reminder and Kitchen Queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "GET Menu": {
+      "main": [
+        [
+          {
+            "node": "Build Menu Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Menu Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Order": {
+      "main": [
+        [
+          {
+            "node": "Validate and Save Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and Save Order": {
+      "main": [
+        [
+          {
+            "node": "Respond Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET Orders": {
+      "main": [
+        [
+          {
+            "node": "Filter Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Orders": {
+      "main": [
+        [
+          {
+            "node": "Respond Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Cancel": {
+      "main": [
+        [
+          {
+            "node": "Cancel Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Order": {
+      "main": [
+        [
+          {
+            "node": "Respond Cancel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Build Reminder and Kitchen Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-05-09T00:00:00.000Z",
+  "versionId": "college-canteen-order-scheduler-v1"
+}
