@@ -10,8 +10,9 @@ export function Button({ children, className, asChild = false, ...props }: Butto
   const mergedClassName = cn("liquid-glass transition-transform duration-300 ease-out", className);
 
   if (asChild && isValidElement(children)) {
-    return cloneElement(children as ReactElement<{ className?: string }>, {
-      className: cn(mergedClassName, children.props.className),
+    const child = children as ReactElement<{ className?: string }>;
+    return cloneElement(child, {
+      className: cn(mergedClassName, child.props.className),
     });
   }
 
